@@ -19,6 +19,14 @@ def normalize(value):
     ).split())
 
 
+def mailbox(value):
+    """Split a display-name address while preserving a plain email as given."""
+    match = re.fullmatch(r"([^<>]*)<([^<>\s]+@[^<>\s]+)>", value.strip())
+    if match:
+        return match[1].strip().strip('"').strip(), match[2]
+    return "", value.strip()
+
+
 def due_date(value):
     today = date.today()
     value = value.lower()
@@ -87,12 +95,13 @@ class Store:
                    [category, request, source, operation, outcome, json.dumps(ids)])
 
     def matches(self, db, kind, query, broad=False):
+        _, address = mailbox(query)
         query = normalize(query)
         if not query:
             return []
         rows = self.rows(db, kind)
         exact_id = [row for row in rows if row["id"] == query]
-        emails = [row for row in rows if normalize(row.get("email", "")) == query]
+        emails = [row for row in rows if normalize(mailbox(row.get("email", ""))[1]) == normalize(address) and address]
         if exact_id or len(emails) == 1:
             return exact_id or emails
         orgs = {row["id"]: row["name"] for row in self.rows(db, "org")}

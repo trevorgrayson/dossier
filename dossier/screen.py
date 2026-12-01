@@ -13,11 +13,12 @@ def run():
 
 
 def screen(window):
-    from .cli import invoke
+    from .cli import AGENT_STATUS, invoke
 
     results = queue.Queue()
     confirmations = queue.Queue()
     cancelled = threading.Event()
+    thinking = threading.Event()
     worker = None
     lines = ["Enter a name, email, or command. Use today to see follow-ups."]
     command = ""
@@ -37,12 +38,18 @@ def screen(window):
 
     decisions = queue.Queue()
 
+    def agent_status(active):
+        if active:
+            thinking.set()
+        else:
+            thinking.clear()
+
     def execute(args, pasted):
         capture = io.StringIO()
         contacts = []
         try:
             with redirect_stdout(capture), redirect_stderr(capture):
-                invoke(args, "tui", confirm=confirm, cancelled=cancelled.is_set, pasted=pasted, selection=contacts)
+                invoke(args, "tui", confirm=confirm, cancelled=cancelled.is_set, pasted=pasted, selection=contacts, agent_status=agent_status)
         except (Exception, click.Abort) as exc:
             capture.write(str(exc))
         results.put((capture.getvalue().splitlines(), contacts))
@@ -71,8 +78,14 @@ def screen(window):
         line(0, "Dossier  |  F2 Today  F3 Paste  F4 Log  F5 Done  F6 Snooze  F7 Edit draft  Esc Cancel  F10 Quit")
         for index, value in enumerate(lines[scroll:scroll + max(0, height - 3)], 1):
             line(index, value)
-        prompt = "Apply changes? y/n" if pending else "Working…" if worker else (
-            "Paste CSV/TSV. Press F3 to preview." if pasting else "> " + command)
+        if pending:
+            prompt = "Apply changes? y/n"
+        elif thinking.is_set():
+            prompt = AGENT_STATUS
+        elif worker:
+            prompt = "Working…"
+        else:
+            prompt = "Paste CSV/TSV. Press F3 to preview." if pasting else "> " + command
         line(height - 2, prompt)
         if pasting:
             line(height - 1, f"{len(command)} characters")

@@ -8,9 +8,10 @@ import duckdb
 
 import click
 
-from .store import Store, due_date, normalize
+from .store import Store, due_date, mailbox, normalize
 
 STORE = Store()
+AGENT_STATUS = "✦ Thinking…"
 FIELDS = {
     "person": "name email phone role org tags",
     "org": "name website note",
@@ -43,7 +44,7 @@ def cli(ctx, machine, assist, no_agent):
     ctx.obj = dict(machine=machine, assist=assist, no_agent=no_agent,
                    request=uuid4().hex, operation=ctx.invoked_subcommand, source=ctx.meta.get("source", "cli"),
                    confirm=ctx.meta.get("confirm"), cancelled=ctx.meta.get("cancelled"),
-                   pasted=ctx.meta.get("pasted"), selection=ctx.meta.get("selection"))
+                   pasted=ctx.meta.get("pasted"), selection=ctx.meta.get("selection"), agent_status=ctx.meta.get("agent_status"))
 
 
 def state():
@@ -102,10 +103,12 @@ def resolve(db, kind, reference, write=False):
     matches = STORE.matches(db, kind, reference)
     if len(matches) == 1:
         row = matches[0]
-        exact = {row["id"], normalize(row.get("email", ""))}
+        exact = {row["id"], normalize(mailbox(row.get("email", ""))[1])}
         name = normalize(row.get("name", row.get("title", "")))
         exact.update((name, name.split()[0] if name else ""))
-        if not write or normalize(reference) in exact:
+        if not write or normalize(reference) in exact or (
+                kind == "person" and row.get("email")
+                and normalize(mailbox(reference)[1]) == normalize(mailbox(row["email"])[1])):
             return row
     raise Unresolved(kind, matches, reference)
 
@@ -123,6 +126,10 @@ def data_for(db, kind, values, existing=None):
         if key in ("title", "name") and not value.strip():
             raise ValueError(f"{key} cannot be blank.")
         data[key] = value
+    if kind == "person" and "email" in data:
+        display_name, data["email"] = mailbox(data["email"])
+        if display_name and not data.get("name"):
+            data["name"] = display_name
     required = "name" if kind in ("person", "org") else "title"
     if not data.get(required):
         raise ValueError(f"Provide --{required}.")
@@ -363,7 +370,16 @@ def agent_request(text, reason=None):
             click.echo(f"{verb} {kind}: {data}", err=True)
         return click.confirm("Apply these changes?", err=True)
 
-    return assist(text, context, STORE, reason, confirm, context["cancelled"])
+    status = context["agent_status"]
+    if status:
+        status(True)
+    elif not context["machine"]:
+        click.echo(AGENT_STATUS, err=True)
+    try:
+        return assist(text, context, STORE, reason, confirm, context["cancelled"])
+    finally:
+        if status:
+            status(False)
 
 
 @cli.command()
@@ -380,7 +396,7 @@ def tui():
     run()
 
 
-def invoke(args, source="cli", selected=None, confirm=None, cancelled=None, pasted=None, selection=None):
+def invoke(args, source="cli", selected=None, confirm=None, cancelled=None, pasted=None, selection=None, agent_status=None):
     # Allow the common trailing spelling of the global output flag.
     args = list(args)
     if "--json" in args and args.index("--json") > 0 and "--" not in args:
@@ -391,7 +407,7 @@ def invoke(args, source="cli", selected=None, confirm=None, cancelled=None, past
         program = "dossier"
     with cli.make_context(program, args.copy()) as ctx:
         try:
-            ctx.meta.update(source=source, confirm=confirm, cancelled=cancelled, pasted=pasted, selection=selection)
+            ctx.meta.update(source=source, confirm=confirm, cancelled=cancelled, pasted=pasted, selection=selection, agent_status=agent_status)
             return cli.invoke(ctx) or 0
         except (click.ClickException, ValueError) as error:
             context = ctx.obj

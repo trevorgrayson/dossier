@@ -75,3 +75,36 @@ class DossierTest(unittest.TestCase):
         self.command("--no-agent", "log", "Maya", "--note", "Call",
                      "--follow-up", "Reply", "--due", "someday", expected=1)
         self.assertEqual(self.command("Maya")["contacts"]["interactions"], [])
+
+    def test_agent_status_tracks_delegation(self):
+        states = []
+        reply = {"mode": "answer", "message": "Ready.", "items": []}
+
+        def respond(_):
+            self.assertEqual(states, [True])
+            return reply
+
+        stderr = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            with patch("dossier.agent.run_codex", side_effect=respond):
+                self.assertEqual(invoke(["ask", "Hello"], agent_status=states.append), 0)
+            with patch("dossier.agent.run_codex", return_value=reply):
+                self.assertEqual(invoke(["ask", "Hello"]), 0)
+                self.assertEqual(invoke(["--json", "ask", "Hello"]), 0)
+        self.assertEqual(states, [True, False])
+        self.assertEqual(stderr.getvalue(), "✦ Thinking…\n")
+
+    def test_display_name_email(self):
+        self.command("person", "add", "--email", "Example Person <person@example.test>")
+        record = self.command("Different Name <PERSON@example.test>")["contacts"]
+        self.assertEqual(record["name"], "Example Person")
+        self.assertEqual(record["email"], "person@example.test")
+        self.command("person", "edit", "Example Person <person@example.test>",
+                     "--role", "Engineer")
+        self.assertEqual(self.command("person@example.test")["contacts"]["role"], "Engineer")
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv") as source:
+            source.write("Email\nOther Name <person@example.test>\nNew Person <new@example.test>\n")
+            source.flush()
+            result = self.command("person", "import", source.name, "--apply")
+        self.assertEqual(result["counts"]["duplicate email"], 1)
+        self.assertEqual(self.command("new@example.test")["contacts"]["name"], "New Person")

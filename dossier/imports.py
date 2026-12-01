@@ -3,7 +3,7 @@ import io
 
 import click
 
-from .store import normalize
+from .store import mailbox, normalize
 
 ALIASES = {
     "name": ("full name", "contact", "employee name"),
@@ -34,12 +34,13 @@ def parse(content, delimiter=None, mappings=()):
         if not sep or field not in ALIASES or column not in (reader.fieldnames or []):
             raise ValueError("Map columns with --map FIELD=HEADER.")
         headers[field] = column
-    if not {"name", "first", "last"}.intersection(headers):
-        raise ValueError("A name column is required. Use --map name=HEADER.")
+    if not {"name", "first", "last", "email"}.intersection(headers):
+        raise ValueError("Provide a name column or an email column with display names.")
     for row in reader:
         data = {field: (row.get(column) or "").strip() for field, column in headers.items()}
         given, family = data.pop("first", ""), data.pop("last", "")
-        data["name"] = data.get("name") or " ".join(filter(None, [given, family]))
+        display_name, data["email"] = mailbox(data.get("email", ""))
+        data["name"] = data.get("name") or " ".join(filter(None, [given, family])) or display_name
         yield reader.line_num, data, None in row
 
 
@@ -47,7 +48,7 @@ def plan(store, db, rows, default_org, tag, include, choices):
     people = store.rows(db, "person") + store.rows(db, "person", True)
     orgs = store.rows(db, "org")
     names = {row["id"]: normalize(row["name"]) for row in orgs}
-    emails = {normalize(row["email"]) for row in people if row.get("email")}
+    emails = {normalize(mailbox(row["email"])[1]) for row in people if row.get("email")}
     identities = {(normalize(row["name"]), names.get(row.get("org"), "")) for row in people}
     result = []
     for number, original, extra in rows:
